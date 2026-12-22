@@ -52,7 +52,7 @@ async function loadPlanner() {
   const marker = built.indexOf("Playlist anlegen und Übergänge schreiben");
   assert.ok(marker > 0, "Abschnitts-Überschrift nicht gefunden");
   const cut = built.lastIndexOf("  // ------", marker);
-  const code = built.slice(0, cut) + "\n  globalThis.__planner = { buildAnalysis, planPair, songKey, KIND };\n})();";
+  const code = built.slice(0, cut) + "\n  globalThis.__planner = { buildAnalysis, planPair, songKey, shapeVolume, curveAt, KIND };\n})();";
   const empty = async () => null;
   const Spicetify = {
     Player: {}, PopupModal: {}, Topbar: {}, GraphQL: { Definitions: {} },
@@ -137,4 +137,39 @@ test("stark verschiedene Tempi: Übergang ohne Takt", async () => {
   assert.equal(p.beat, false);
   assert.ok(p.cand, "kein Kandidat gefunden");
   assert.ok(p.cand.D <= 8, "Sekunden: " + p.cand.D);
+});
+
+function vocalTransition(shapeVolume, { singing = true, incomingEnd = 1 } = {}) {
+  const fade = (from, to) => ({
+    curves: [{ start: 0, end: 1, points: [{ x: 0, y: from }, { x: 1, y: to }] }],
+  });
+  const a = { barLen: 2, voc: new Float32Array(301) };
+  const b = { barLen: 2, voc: new Float32Array(201) };
+  if (singing) a.voc.fill(1, 140, 241); // Gesang von 14 bis 24 s, bei 0,1 s pro Probe
+  return shapeVolume(fade(1, 0), fade(0, incomingEnd), { D: 20, sA: 10, sB: 0, speedB: 1 }, a, b);
+}
+
+test("beim Sologesang wird das ausblendende Lied lauter und das andere leiser", async () => {
+  const { shapeVolume, curveAt } = await loadPlanner();
+  const result = vocalTransition(shapeVolume);
+  assert.equal(result.count, 1);
+  // Bei einem Viertel der Überblendung läge die Vorlage bei 0,75 bzw. 0,25.
+  assert.ok(Math.abs(curveAt(result.out, 0.25) - 0.90) < 0.01);
+  const incoming = curveAt(result.in, 0.25);
+  assert.ok(incoming > 0 && incoming < 0.25);
+  for (const curve of [result.out, result.in]) {
+    for (const segment of curve.curves) {
+      for (const { y } of segment.points) assert.ok(y >= 0 && y <= 1, `Lautstärke: ${y}`);
+    }
+  }
+});
+
+test("ohne Gesang wird die Lautstärkekurve nicht angepasst", async () => {
+  const { shapeVolume } = await loadPlanner();
+  assert.equal(vocalTransition(shapeVolume, { singing: false }), null);
+});
+
+test("eine unbekannte Lautstärkeskala wird auch bei Gesang nicht angepasst", async () => {
+  const { shapeVolume } = await loadPlanner();
+  assert.equal(vocalTransition(shapeVolume, { incomingEnd: 2 }), null);
 });
